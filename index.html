@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>COSMAX Highlight 심사 평가 시스템</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f0f4f8; min-height: 100vh; }
+  .fade-in { animation: fadeIn 0.3s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .score-btn { transition: all 0.15s ease; min-width: 0; }
+  .score-btn.selected { transform: scale(1.05); }
+  .score-btn-1.selected  { background:#ef4444!important; color:#fff!important; border-color:#ef4444!important; }
+  .score-btn-2.selected  { background:#f97316!important; color:#fff!important; border-color:#f97316!important; }
+  .score-btn-3.selected  { background:#f97316!important; color:#fff!important; border-color:#f97316!important; }
+  .score-btn-4.selected  { background:#eab308!important; color:#fff!important; border-color:#eab308!important; }
+  .score-btn-5.selected  { background:#eab308!important; color:#fff!important; border-color:#eab308!important; }
+  .score-btn-6.selected  { background:#84cc16!important; color:#fff!important; border-color:#84cc16!important; }
+  .score-btn-7.selected  { background:#22c55e!important; color:#fff!important; border-color:#22c55e!important; }
+  .score-btn-8.selected  { background:#10b981!important; color:#fff!important; border-color:#10b981!important; }
+  .score-btn-9.selected  { background:#0ea5e9!important; color:#fff!important; border-color:#0ea5e9!important; }
+  .score-btn-10.selected { background:#6366f1!important; color:#fff!important; border-color:#6366f1!important; }
+  .badge-1,.badge-2,.badge-3 { background:#fee2e2; color:#991b1b; }
+  .badge-4,.badge-5 { background:#fef3c7; color:#92400e; }
+  .badge-6,.badge-7 { background:#dcfce7; color:#166534; }
+  .badge-8,.badge-9 { background:#dbeafe; color:#1e40af; }
+  .badge-10 { background:#ede9fe; color:#4c1d95; }
+  .modal-overlay { position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px; }
+  .team-card { transition: all 0.2s ease; }
+  .team-card:hover { transform: translateY(-2px); box-shadow: 0 8px 25px rgba(0,0,0,0.1); }
+  .rank-bar { transition: width 0.6s ease; }
+  input[type=range] { accent-color: #2563eb; }
+</style>
+</head>
+<body>
+
+<!-- ===================== VIEWS ===================== -->
+<div id="app"></div>
+
+<script>
+// ===================== STATE =====================
+const STATE = {
+  view: 'login',       // login | teams | evaluate | admin
+  judgeName: '',
+  selectedTeam: null,
+  adminAuthed: false,
+  adminTab: 'settings',
+  scores: {},          // { criteriaId: score }
+  comment: '',
+  notification: null,
+};
+
+const CRITERIA = [
+  { id:'planning',    name:'기획력',   desc:'문제가 명확하고, 해결책과 데이터가 논리적으로 연결되었는가?' },
+  { id:'completion',  name:'완성도',   desc:'서비스의 구현 수준이 높고, 실제 비즈니스에서 바로 사용 가능한가?' },
+  { id:'problem',     name:'문제해결', desc:'돌발(히든) 미션을 잘 풀고, Q&A 질문에 막힘없이 답하는가?' },
+  { id:'creativity',  name:'창의성',   desc:'기존 방식과 차별화되는 참신한 아이디어와 AI 활용 방식이 반영되었는가?' },
+  { id:'delivery',    name:'전달력',   desc:'발표 내용이 명확하고 이해하기 쉬우며, 핵심 메시지를 효과적으로 전달하였는가?' },
+];
+
+const SCALE = {
+  1:'매우 미흡 (전면 재검토 필요)',
+  2:'미흡 (논리 및 완성도 부족)',
+  3:'다소 미흡 (방향성은 있으나 보완 시급)',
+  4:'보통 이하 (기대 수준에 다소 미달)',
+  5:'보통 (일반적이고 무난한 수준)',
+  6:'양호 (기본 요건 충족 및 발전 가능성 보유)',
+  7:'다소 우수 (방향성은 좋으나 일부 보완 요망)',
+  8:'우수 (논리적이며 완성도 높은 결과물)',
+  9:'매우 우수 (기대 이상의 탁월한 성과)',
+  10:'최우수 (실무 적용이 가능한 완벽한 수준)',
+};
+
+const DEFAULT_TEAMS = [
+  {id:1,name:'1조',scenario:''},
+  {id:2,name:'2조',scenario:''},
+  {id:3,name:'3조',scenario:''},
+  {id:4,name:'4조',scenario:''},
+  {id:5,name:'5조',scenario:''},
+  {id:6,name:'6조',scenario:''},
+  {id:7,name:'7조',scenario:''},
+];
+
+// ===================== STORAGE =====================
+function getTeams() {
+  try { return JSON.parse(localStorage.getItem('cosmax_teams')) || DEFAULT_TEAMS; } catch(e){ return DEFAULT_TEAMS; }
+}
+function saveTeams(t) { localStorage.setItem('cosmax_teams', JSON.stringify(t)); }
+
+function getAllEvals() {
+  try { return JSON.parse(localStorage.getItem('cosmax_evals')) || []; } catch(e){ return []; }
+}
+function saveEval(ev) {
+  const all = getAllEvals();
+  const idx = all.findIndex(e => e.judgeName===ev.judgeName && e.teamId===ev.teamId);
+  if(idx>=0) all[idx]=ev; else all.push(ev);
+  localStorage.setItem('cosmax_evals', JSON.stringify(all));
+}
+function clearAllEvals() { localStorage.removeItem('cosmax_evals'); }
+
+function getJudgeEval(judgeName, teamId) {
+  return getAllEvals().find(e=>e.judgeName===judgeName && e.teamId===teamId) || null;
+}
+function getJudgeCompletedTeams(judgeName) {
+  return getAllEvals().filter(e=>e.judgeName===judgeName).map(e=>e.teamId);
+}
+
+// ===================== RENDER =====================
+function render() {
+  const app = document.getElementById('app');
+  app.innerHTML = '';
+  const el = document.createElement('div');
+  el.className = 'fade-in';
+  if(STATE.view==='login') el.innerHTML = renderLogin();
+  else if(STATE.view==='teams') el.innerHTML = renderTeams();
+  else if(STATE.view==='evaluate') el.innerHTML = renderEvaluate();
+  else if(STATE.view==='admin') el.innerHTML = renderAdmin();
+  app.appendChild(el);
+  bindEvents();
+  window.scrollTo(0,0);
+}
+
+// ===================== LOGIN =====================
+function renderLogin() {
+  return `
+  <div class="min-h-screen flex flex-col items-center justify-center px-4 py-10" style="background:linear-gradient(135deg,#1e3a5f 0%,#2563eb 100%);">
+    <div class="w-full max-w-md">
+      <div class="text-center mb-8">
+        <div class="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-white bg-opacity-20 mb-4">
+          <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z"/>
+          </svg>
+        </div>
+        <p class="text-blue-200 text-sm font-semibold tracking-widest uppercase mb-1">COSMAX Highlight</p>
+        <p class="text-blue-100 text-sm mb-1">수료 프로젝트</p>
+        <p class="text-white text-lg font-bold mb-1">AI 문제해결 프로젝트</p>
+        <h1 class="text-white text-2xl font-extrabold">심사 평가 시스템</h1>
+      </div>
+
+      <div class="bg-white rounded-2xl shadow-2xl p-8">
+        <h2 class="text-gray-800 text-xl font-bold mb-2">심사위원 로그인</h2>
+        <p class="text-gray-500 text-sm mb-6">성함을 입력하여 평가를 시작하세요.</p>
+
+        <label class="block text-gray-700 text-sm font-semibold mb-2">심사위원 성함</label>
+        <input id="judgeNameInput" type="text" placeholder="예) 홍길동"
+          class="w-full border border-gray-300 rounded-xl px-4 py-3 text-gray-800 text-base focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent mb-4"
+          maxlength="20"/>
+        <div id="loginError" class="hidden text-red-500 text-sm mb-3">❗ 성함을 입력해 주세요.</div>
+        <button id="loginBtn"
+          class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl transition text-base">
+          평가 시작하기
+        </button>
+
+        <div class="border-t border-gray-100 mt-6 pt-5">
+          <p class="text-center text-gray-400 text-xs mb-3">관리자이신가요?</p>
+          <button id="adminEntryBtn"
+            class="w-full border border-gray-300 hover:border-blue-400 hover:bg-blue-50 text-gray-600 hover:text-blue-700 font-semibold py-2.5 rounded-xl transition text-sm flex items-center justify-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+            </svg>
+            관리자 페이지 접속
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin Password Modal -->
+  <div id="adminModal" class="modal-overlay hidden">
+    <div class="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-sm">
+      <h3 class="text-gray-800 text-lg font-bold mb-1">관리자 인증</h3>
+      <p class="text-gray-500 text-sm mb-5">비밀번호를 입력하세요.</p>
+      <input id="adminPwInput" type="password" placeholder="비밀번호"
+        class="w-full border border-gray-300 rounded-xl px-4 py-3 text-gray-800 mb-3 focus:outline-none focus:ring-2 focus:ring-blue-500"/>
+      <div id="adminPwError" class="hidden text-red-500 text-sm mb-3">❗ 비밀번호가 올바르지 않습니다.</div>
+      <div class="flex gap-3">
+        <button id="adminModalCancel" class="flex-1 border border-gray-300 text-gray-600 font-semibold py-2.5 rounded-xl hover:bg-gray-50 transition">취소</button>
+        <button id="adminModalConfirm" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-xl transition">확인</button>
+      </div>
+    </div>
+  </div>
+  `;
+}
+
+// ===================== TEAMS =====================
+function renderTeams() {
+  const teams = getTeams();
+  const completed = getJudgeCompletedTeams(STATE.judgeName);
+  const teamCards = teams.map(t => {
+    const done = completed.includes(t.id);
+    return `
+    <div class="team-card bg-white rounded-2xl shadow p-5 cursor-pointer border-2 ${done?'border-green-400':'border-transparent'} hover:border-blue-400"
+         data-teamid="${t.id}">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex-1">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="text-blue-600 font-extrabold text-lg">${escHtml(t.name)}</span>
+            ${done ? '<span class="text-xs bg-green-100 text-green-700 font-semibold px-2 py-0.5 rounded-full">✓ 평가 완료 (수정 가능)</span>' : ''}
+          </div>
+          ${t.scenario ? `<p class="text-gray-600 text-sm leading-relaxed">${escHtml(t.scenario)}</p>` : '<p class="text-gray-400 text-sm italic">시나리오 미설정</p>'}
+        </div>
+        <svg class="w-6 h-6 text-gray-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+        </svg>
+      </div>
+    </div>`;
+  }).join('');
+
+  const total = teams.length;
+  const pct = Math.round(completed.length/total*100);
+
+  return `
+  <div class="min-h-screen" style="background:#f0f4f8;">
+    <div class="bg-blue-700 text-white px-4 py-5 shadow">
+      <div class="max-w-lg mx-auto">
+        <p class="text-blue-200 text-xs mb-0.5">COSMAX Highlight · AI 문제해결 프로젝트</p>
+        <h1 class="text-xl font-extrabold">참가팀 목록</h1>
+        <p class="text-blue-100 text-sm mt-1">안녕하세요, <span class="font-bold text-white">${escHtml(STATE.judgeName)}</span> 심사위원님</p>
+      </div>
+    </div>
+    <div class="max-w-lg mx-auto px-4 py-6">
+      <div class="bg-white rounded-2xl p-4 mb-5 shadow flex items-center gap-4">
+        <div class="flex-1">
+          <p class="text-gray-500 text-xs mb-1">평가 진행률</p>
+          <div class="w-full bg-gray-200 rounded-full h-2.5">
+            <div class="bg-blue-600 h-2.5 rounded-full transition-all" style="width:${pct}%"></div>
+          </div>
+        </div>
+        <div class="text-right">
+          <p class="text-2xl font-extrabold text-blue-700">${completed.length}<span class="text-base text-gray-400">/${total}</span></p>
+          <p class="text-gray-500 text-xs">완료</p>
+        </div>
+      </div>
+      <p class="text-gray-500 text-sm mb-4">평가할 팀을 선택해 주세요. 완료된 팀도 수정 가능합니다.</p>
+      <div class="flex flex-col gap-3">
+        ${teamCards}
+      </div>
+      <button id="logoutBtn" class="mt-8 w-full border border-gray-300 text-gray-500 hover:bg-gray-100 font-semibold py-2.5 rounded-xl transition text-sm">
+        로그아웃
+      </button>
+    </div>
+  </div>`;
+}
+
+// ===================== EVALUATE =====================
+function renderEvaluate() {
+  const team = getTeams().find(t=>t.id===STATE.selectedTeam);
+  const criteriaHtml = CRITERIA.map(c => {
+    const sel = STATE.scores[c.id] || 0;
+    const btns = Array.from({length:10},(_,i)=>i+1).map(n=>`
+      <button class="score-btn score-btn-${n} ${sel===n?'selected':''} border-2 border-gray-200 rounded-xl font-bold text-sm aspect-square flex items-center justify-center hover:border-blue-400 transition"
+        data-criteria="${c.id}" data-score="${n}" style="min-height:44px;">${n}</button>`
+    ).join('');
+    const badgeHtml = sel ? `<span class="badge-${sel} text-xs font-semibold px-3 py-1 rounded-full">${sel}점 · ${SCALE[sel]}</span>` : `<span class="text-gray-400 text-xs">점수를 선택해 주세요</span>`;
+    return `
+    <div class="bg-white rounded-2xl shadow p-5 mb-4 criteria-card" id="card-${c.id}">
+      <div class="flex items-start gap-3 mb-3">
+        <div class="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center flex-shrink-0">
+          <span class="text-blue-700 font-extrabold text-sm">${CRITERIA.indexOf(c)+1}</span>
+        </div>
+        <div>
+          <h3 class="text-gray-800 font-bold text-base">${c.name}</h3>
+          <p class="text-gray-500 text-xs leading-relaxed mt-0.5">${c.desc}</p>
+        </div>
+      </div>
+      <div class="grid grid-cols-10 gap-1.5 mb-3">${btns}</div>
+      <div id="badge-${c.id}" class="mt-1">${badgeHtml}</div>
+    </div>`;
+  }).join('');
+
+  return `
+  <div class="min-h-screen" style="background:#f0f4f8;">
+    <div class="bg-blue-700 text-white px-4 py-5 shadow sticky top-0 z-10">
+      <div class="max-w-lg mx-auto flex items-center gap-3">
+        <button id="backBtn" class="w-9 h-9 rounded-xl bg-white bg-opacity-20 hover:bg-opacity-30 flex items-center justify-center transition flex-shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/>
+          </svg>
+        </button>
+        <div>
+          <p class="text-blue-200 text-xs">${escHtml(STATE.judgeName)} 심사위원</p>
+          <h1 class="text-lg font-extrabold">${escHtml(team?.name||'')} 평가</h1>
+        </div>
+      </div>
+    </div>
+    <div class="max-w-lg mx-auto px-4 py-6">
+      ${team?.scenario ? `<div class="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 mb-5 text-blue-800 text-sm"><span class="font-semibold">시나리오:</span> ${escHtml(team.scenario)}</div>` : ''}
+      ${criteriaHtml}
+      <div class="bg-white rounded-2xl shadow p-5 mb-4">
+        <h3 class="text-gray-800 font-bold text-base mb-1">심사평 <span class="text-gray-400 font-normal text-sm">(선택)</span></h3>
+        <p class="text-gray-500 text-xs mb-3">팀에 대한 종합 의견을 자유롭게 작성해 주세요.</p>
+        <textarea id="commentArea" rows="4" maxlength="500" placeholder="심사평을 입력하세요..."
+          class="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none">${escHtml(STATE.comment)}</textarea>
+        <p class="text-right text-gray-400 text-xs mt-1"><span id="charCount">${STATE.comment.length}</span>/500</p>
+      </div>
+      <div id="submitError" class="hidden bg-red-50 border border-red-300 text-red-700 text-sm rounded-xl px-4 py-3 mb-4">❗ 모든 평가 항목에 점수를 입력해 주세요.</div>
+      <button id="submitBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-2xl transition text-base shadow-lg mb-8">
+        평가 제출하기
+      </button>
+    </div>
+  </div>`;
+}
+
+// ===================== ADMIN =====================
+function renderAdmin() {
+  const teams = getTeams();
+  const allEvals = getAllEvals();
+
+  // Settings tab
+  const settingsHtml = `
+  <div class="bg-white rounded-2xl shadow p-6">
+    <h2 class="text-gray-800 font-bold text-lg mb-1">팀 정보 설정</h2>
+    <p class="text-gray-500 text-sm mb-5">7개 조의 이름과 시나리오 주제를 입력하세요.</p>
+    <div class="flex flex-col gap-4" id="teamSettingsForm">
+      ${teams.map(t=>`
+      <div class="border border-gray-200 rounded-xl p-4">
+        <div class="flex gap-3 mb-2">
+          <div class="flex-1">
+            <label class="text-xs text-gray-500 font-semibold mb-1 block">조 이름</label>
+            <input type="text" class="team-name-input w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" data-tid="${t.id}" value="${escHtml(t.name)}" maxlength="20"/>
+          </div>
+        </div>
+        <label class="text-xs text-gray-500 font-semibold mb-1 block">시나리오 주제</label>
+        <input type="text" class="team-scenario-input w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400" data-tid="${t.id}" value="${escHtml(t.scenario)}" maxlength="100" placeholder="예) 물류센터 재고 이상 탐지 AI 시스템"/>
+      </div>`).join('')}
+    </div>
+    <button id="saveTeamsBtn" class="mt-5 w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl transition">
+      저장하기
+    </button>
+    <div id="saveSuccess" class="hidden mt-3 text-center text-green-600 text-sm font-semibold">✅ 저장되었습니다!</div>
+  </div>`;
+
+  // Dashboard tab
+  const judgeNames = [...new Set(allEvals.map(e=>e.judgeName))];
+  const teamScores = teams.map(t=>{
+    const evs = allEvals.filter(e=>e.teamId===t.id);
+    if(!evs.length) return {team:t, avg:null, count:0, judges:[]};
+    const avgs = evs.map(e=>{
+      const vals = CRITERIA.map(c=>e.scores[c.id]||0);
+      return vals.reduce((a,b)=>a+b,0)/vals.length;
+    });
+    const avg = avgs.reduce((a,b)=>a+b,0)/avgs.length;
+    return {team:t, avg, count:evs.length, judges:evs};
+  }).sort((a,b)=>(b.avg||0)-(a.avg||0));
+
+  const maxAvg = Math.max(...teamScores.map(t=>t.avg||0), 1);
+
+  const rankRows = teamScores.map((ts,i)=>{
+    if(ts.avg===null) return `
+    <div class="flex items-center gap-3 py-3 border-b border-gray-100 last:border-0">
+      <span class="w-6 text-gray-400 text-sm font-bold">${i+1}</span>
+      <span class="w-16 text-sm font-semibold text-gray-700">${escHtml(ts.team.name)}</span>
+      <div class="flex-1 bg-gray-100 rounded-full h-3"><div class="bg-gray-300 h-3 rounded-full rank-bar" style="width:0%"></div></div>
+      <span class="text-gray-400 text-sm w-16 text-right">미평가</span>
+    </div>`;
+    const w = Math.round(ts.avg/maxAvg*100);
+    const medal = i===0?'🥇':i===1?'🥈':i===2?'🥉':'';
+    return `
+    <div class="flex items-center gap-3 py-3 border-b border-gray-100 last:border-0">
+      <span class="w-6 text-gray-600 text-sm font-bold">${medal||i+1}</span>
+      <span class="w-16 text-sm font-semibold text-gray-800">${escHtml(ts.team.name)}</span>
+      <div class="flex-1 bg-gray-100 rounded-full h-3">
+        <div class="bg-blue-500 h-3 rounded-full rank-bar" style="width:${w}%"></div>
+      </div>
+      <span class="text-blue-700 font-bold text-sm w-16 text-right">${ts.avg.toFixed(2)}점</span>
+    </div>`;
+  }).join('');
+
+  // Detail table
+  const detailRows = judgeNames.length ? judgeNames.map(j=>{
+    const cells = teams.map(t=>{
+      const ev = allEvals.find(e=>e.judgeName===j&&e.teamId===t.id);
+      if(!ev) return '<td class="px-3 py-2 text-center text-gray-300 text-xs">-</td>';
+      const sum = CRITERIA.reduce((a,c)=>a+(ev.scores[c.id]||0),0);
+      return `<td class="px-3 py-2 text-center text-sm font-semibold text-blue-700">${sum}</td>`;
+    }).join('');
+    return `<tr class="border-b border-gray-100"><td class="px-3 py-2 text-sm font-semibold text-gray-700 whitespace-nowrap">${escHtml(j)}</td>${cells}</tr>`;
+  }).join('') : `<tr><td colspan="${teams.length+1}" class="text-center text-gray-400 py-6 text-sm">아직 제출된 평가가 없습니다.</td></tr>`;
+
+  const dashHtml = `
+  <div class="flex flex-col gap-5">
+    <div class="grid grid-cols-3 gap-3">
+      <div class="bg-blue-50 rounded-xl p-4 text-center">
+        <p class="text-3xl font-extrabold text-blue-700">${judgeNames.length}</p>
+        <p class="text-gray-500 text-xs mt-1">참여 심사위원</p>
+      </div>
+      <div class="bg-green-50 rounded-xl p-4 text-center">
+        <p class="text-3xl font-extrabold text-green-700">${allEvals.length}</p>
+        <p class="text-gray-500 text-xs mt-1">제출된 평가</p>
+      </div>
+      <div class="bg-purple-50 rounded-xl p-4 text-center">
+        <p class="text-3xl font-extrabold text-purple-700">${teams.length*Math.max(judgeNames.length,1)-allEvals.length > 0 ? teams.length*judgeNames.length-allEvals.length : 0}</p>
+        <p class="text-gray-500 text-xs mt-1">미완료 항목</p>
+      </div>
+    </div>
+
+    <div class="bg-white rounded-2xl shadow p-5">
+      <h3 class="font-bold text-gray-800 mb-4">팀별 평균 점수 랭킹</h3>
+      ${rankRows}
+    </div>
+
+    <div class="bg-white rounded-2xl shadow p-5 overflow-x-auto">
+      <h3 class="font-bold text-gray-800 mb-4">심사위원별 총점 현황</h3>
+      <p class="text-gray-400 text-xs mb-3">* 각 셀의 숫자는 5개 항목 합산 총점(최대 50점)</p>
+      <table class="w-full text-left" style="min-width:400px;">
+        <thead>
+          <tr class="bg-gray-50">
+            <th class="px-3 py-2 text-xs font-semibold text-gray-500">심사위원</th>
+            ${teams.map(t=>`<th class="px-3 py-2 text-xs font-semibold text-gray-500 text-center">${escHtml(t.name)}</th>`).join('')}
+          </tr>
+        </thead>
+        <tbody>${detailRows}</tbody>
+      </table>
+    </div>
+
+    <div class="flex flex-col sm:flex-row gap-3">
+      <button id="csvBtn" class="flex-1 bg-gray-700 hover:bg-gray-800 text-white font-semibold py-3 rounded-xl transition text-sm flex items-center justify-center gap-2">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        CSV 다운로드
+      </button>
+      <button id="resetBtn" class="flex-1 bg-red-50 hover:bg-red-100 border border-red-300 text-red-700 font-semibold py-3 rounded-xl transition text-sm flex items-center justify-center gap-2">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+        결과 초기화
+      </button>
+    </div>
+  </div>
+
+  <!-- Reset Modal -->
+  <div id="resetModal" class="modal-overlay hidden">
+    <div class="bg-white rounded-2xl shadow-2xl p-8 w-full max-w-sm">
+      <div class="w-12 h-12 rounded-xl bg-red-100 flex items-center justify-center mb-4">
+        <svg class="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+      </div>
+      <h3 class="text-gray-800 text-lg font-bold mb-1">결과 초기화</h3>
+      <p class="text-gray-500 text-sm mb-4">모든 평가 데이터가 삭제됩니다. 이 작업은 되돌릴 수 없습니다.<br/>계속하려면 아래에 <strong class="text-red-600">초기화</strong>를 입력하세요.</p>
+      <input id="resetConfirmInput" type="text" placeholder="초기화"
+        class="w-full border border-gray-300 rounded-xl px-4 py-3 text-gray-800 mb-3 focus:outline-none focus:ring-2 focus:ring-red-400"/>
+      <div id="resetError" class="hidden text-red-500 text-sm mb-3">❗ "초기화"를 정확히 입력해 주세요.</div>
+      <div class="flex gap-3">
+        <button id="resetCancelBtn" class="flex-1 border border-gray-300 text-gray-600 font-semibold py-2.5 rounded-xl hover:bg-gray-50 transition">취소</button>
+        <button id="resetConfirmBtn" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-xl transition">초기화 실행</button>
+      </div>
+    </div>
+  </div>`;
+
+  return `
+  <div class="min-h-screen" style="background:#f0f4f8;">
+    <div class="bg-gray-900 text-white px-4 py-5 shadow">
+      <div class="max-w-2xl mx-auto flex items-center justify-between">
+        <div>
+          <p class="text-gray-400 text-xs">COSMAX Highlight · 관리자</p>
+          <h1 class="text-xl font-extrabold">심사 관리 페이지</h1>
+        </div>
+        <button id="adminLogoutBtn" class="border border-gray-600 hover:border-gray-400 text-gray-400 hover:text-white text-xs font-semibold px-3 py-2 rounded-lg transition">나가기</button>
+      </div>
+    </div>
+    <div class="max-w-2xl mx-auto px-4 py-6">
+      <div class="flex gap-2 mb-6 bg-white rounded-xl p-1 shadow">
+        <button class="admin-tab flex-1 py-2.5 rounded-lg font-semibold text-sm transition ${STATE.adminTab==='settings'?'bg-blue-600 text-white':'text-gray-500 hover:text-gray-700'}" data-tab="settings">팀 설정</button>
+        <button class="admin-tab flex-1 py-2.5 rounded-lg font-semibold text-sm transition ${STATE.adminTab==='dashboard'?'bg-blue-600 text-white':'text-gray-500 hover:text-gray-700'}" data-tab="dashboard">대시보드</button>
+      </div>
+      <div id="adminTabContent">
+        ${STATE.adminTab==='settings' ? settingsHtml : dashHtml}
+      </div>
+    </div>
+  </div>`;
+}
+
+// ===================== EVENTS =====================
+function bindEvents() {
+  const v = STATE.view;
+
+  if(v==='login') {
+    const loginBtn = document.getElementById('loginBtn');
+    const judgeInput = document.getElementById('judgeNameInput');
+    const loginError = document.getElementById('loginError');
+    const adminEntryBtn = document.getElementById('adminEntryBtn');
+    const adminModal = document.getElementById('adminModal');
+    const adminModalCancel = document.getElementById('adminModalCancel');
+    const adminModalConfirm = document.getElementById('adminModalConfirm');
+    const adminPwInput = document.getElementById('adminPwInput');
+    const adminPwError = document.getElementById('adminPwError');
+
+    judgeInput.addEventListener('keydown', e => { if(e.key==='Enter') doLogin(); });
+    loginBtn.addEventListener('click', doLogin);
+    function doLogin() {
+      const name = judgeInput.value.trim();
+      if(!name) { loginError.classList.remove('hidden'); judgeInput.focus(); return; }
+      loginError.classList.add('hidden');
+      STATE.judgeName = name;
+      STATE.view = 'teams';
+      render();
+    }
+
+    adminEntryBtn.addEventListener('click', ()=>{ adminModal.classList.remove('hidden'); adminPwInput.focus(); });
+    adminModalCancel.addEventListener('click', ()=>{ adminModal.classList.add('hidden'); adminPwError.classList.add('hidden'); adminPwInput.value=''; });
+    adminModalConfirm.addEventListener('click', doAdminAuth);
+    adminPwInput.addEventListener('keydown', e=>{ if(e.key==='Enter') doAdminAuth(); });
+    function doAdminAuth() {
+      if(adminPwInput.value==='admin123') {
+        STATE.adminAuthed=true; STATE.view='admin'; STATE.adminTab='settings'; render();
+      } else {
+        adminPwError.classList.remove('hidden'); adminPwInput.value=''; adminPwInput.focus();
+      }
+    }
+  }
+
+  if(v==='teams') {
+    document.querySelectorAll('.team-card').forEach(card=>{
+      card.addEventListener('click', ()=>{
+        const tid = parseInt(card.dataset.teamid);
+        STATE.selectedTeam = tid;
+        const existing = getJudgeEval(STATE.judgeName, tid);
+        STATE.scores = existing ? {...existing.scores} : {};
+        STATE.comment = existing ? (existing.comment||'') : '';
+        STATE.view = 'evaluate';
+        render();
+      });
+    });
+    document.getElementById('logoutBtn').addEventListener('click', ()=>{ STATE.judgeName=''; STATE.view='login'; render(); });
+  }
+
+  if(v==='evaluate') {
+    document.getElementById('backBtn').addEventListener('click', ()=>{ STATE.view='teams'; render(); });
+
+    document.querySelectorAll('.score-btn').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const cid = btn.dataset.criteria;
+        const sc = parseInt(btn.dataset.score);
+        STATE.scores[cid] = sc;
+        // update buttons
+        document.querySelectorAll(`.score-btn[data-criteria="${cid}"]`).forEach(b=>{
+          b.classList.remove('selected');
+          if(parseInt(b.dataset.score)===sc) b.classList.add('selected');
+        });
+        // update badge
+        const badge = document.getElementById('badge-'+cid);
+        if(badge) badge.innerHTML = `<span class="badge-${sc} text-xs font-semibold px-3 py-1 rounded-full">${sc}점 · ${SCALE[sc]}</span>`;
+        // remove error highlight
+        const card = document.getElementById('card-'+cid);
+        if(card) card.classList.remove('ring-2','ring-red-400');
+      });
+    });
+
+    const commentArea = document.getElementById('commentArea');
+    const charCount = document.getElementById('charCount');
+    commentArea.addEventListener('input', ()=>{
+      STATE.comment = commentArea.value;
+      charCount.textContent = commentArea.value.length;
+    });
+
+    document.getElementById('submitBtn').addEventListener('click', ()=>{
+      const missing = CRITERIA.filter(c=>!STATE.scores[c.id]);
+      const submitError = document.getElementById('submitError');
+      if(missing.length) {
+        submitError.classList.remove('hidden');
+        missing.forEach(c=>{
+          const card = document.getElementById('card-'+c.id);
+          if(card) card.classList.add('ring-2','ring-red-400');
+        });
+        document.getElementById('card-'+missing[0].id).scrollIntoView({behavior:'smooth',block:'center'});
+        return;
+      }
+      submitError.classList.add('hidden');
+      saveEval({
+        judgeName: STATE.judgeName,
+        teamId: STATE.selectedTeam,
+        scores: {...STATE.scores},
+        comment: STATE.comment,
+        submittedAt: new Date().toISOString(),
+      });
+      STATE.view='teams'; render();
+      setTimeout(()=>{
+        const notice = document.createElement('div');
+        notice.className='fixed bottom-6 left-1/2 -translate-x-1/2 bg-green-600 text-white text-sm font-semibold px-6 py-3 rounded-2xl shadow-xl z-50 fade-in';
+        notice.textContent='✅ 평가가 제출되었습니다!';
+        document.body.appendChild(notice);
+        setTimeout(()=>notice.remove(),2500);
+      },100);
+    });
+  }
+
+  if(v==='admin') {
+    document.getElementById('adminLogoutBtn').addEventListener('click', ()=>{ STATE.adminAuthed=false; STATE.view='login'; render(); });
+
+    document.querySelectorAll('.admin-tab').forEach(tab=>{
+      tab.addEventListener('click', ()=>{ STATE.adminTab=tab.dataset.tab; render(); });
+    });
+
+    if(STATE.adminTab==='settings') {
+      document.getElementById('saveTeamsBtn').addEventListener('click', ()=>{
+        const teams = getTeams().map(t=>{
+          const nameEl = document.querySelector(`.team-name-input[data-tid="${t.id}"]`);
+          const scEl = document.querySelector(`.team-scenario-input[data-tid="${t.id}"]`);
+          return {...t, name:nameEl?nameEl.value.trim()||t.name:t.name, scenario:scEl?scEl.value.trim():t.scenario};
+        });
+        saveTeams(teams);
+        const ok = document.getElementById('saveSuccess');
+        ok.classList.remove('hidden');
+        setTimeout(()=>ok.classList.add('hidden'),2000);
+      });
+    }
+
+    if(STATE.adminTab==='dashboard') {
+      const csvBtn = document.getElementById('csvBtn');
+      const resetBtn = document.getElementById('resetBtn');
+      const resetModal = document.getElementById('resetModal');
+      const resetCancelBtn = document.getElementById('resetCancelBtn');
+      const resetConfirmBtn = document.getElementById('resetConfirmBtn');
+      const resetConfirmInput = document.getElementById('resetConfirmInput');
+      const resetError = document.getElementById('resetError');
+
+      csvBtn.addEventListener('click', downloadCSV);
+      resetBtn.addEventListener('click', ()=>{ resetModal.classList.remove('hidden'); resetConfirmInput.focus(); });
+      resetCancelBtn.addEventListener('click', ()=>{ resetModal.classList.add('hidden'); resetConfirmInput.value=''; resetError.classList.add('hidden'); });
+      resetConfirmBtn.addEventListener('click', ()=>{
+        if(resetConfirmInput.value.trim()!=='초기화') { resetError.classList.remove('hidden'); resetConfirmInput.focus(); return; }
+        clearAllEvals();
+        resetModal.classList.add('hidden');
+        resetConfirmInput.value='';
+        resetError.classList.add('hidden');
+        render();
+        setTimeout(()=>{
+          const notice = document.createElement('div');
+          notice.className='fixed bottom-6 left-1/2 -translate-x-1/2 bg-red-600 text-white text-sm font-semibold px-6 py-3 rounded-2xl shadow-xl z-50 fade-in';
+          notice.textContent='🗑️ 모든 평가 데이터가 초기화되었습니다.';
+          document.body.appendChild(notice);
+          setTimeout(()=>notice.remove(),2500);
+        },100);
+      });
+    }
+  }
+}
+
+// ===================== CSV =====================
+function downloadCSV() {
+  const teams = getTeams();
+  const allEvals = getAllEvals();
+  const headers = ['심사위원','팀ID','팀이름','기획력','완성도','문제해결','창의성','전달력','합계','심사평','제출시각'];
+  const rows = allEvals.map(e=>{
+    const t = teams.find(t=>t.id===e.teamId);
+    const s = CRITERIA.map(c=>e.scores[c.id]||0);
+    const sum = s.reduce((a,b)=>a+b,0);
+    return [e.judgeName, e.teamId, t?t.name:'', ...s, sum, (e.comment||'').replace(/\n/g,' '), e.submittedAt||''];
+  });
+  const csv = [headers,...rows].map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
+  const bom = '\uFEFF';
+  const blob = new Blob([bom+csv],{type:'text/csv;charset=utf-8;'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href=url; a.download='cosmax_highlight_심사결과.csv'; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ===================== UTIL =====================
+function escHtml(str) {
+  return String(str||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ===================== INIT =====================
+render();
+</script>
+</body>
+</html>
